@@ -1,3 +1,4 @@
+# Modified by TinyASR CLI on 2026-12-10 to add optional GPU support.
 [package]
 name = "tinyasr"
 version = "0.1.0"
@@ -11,8 +12,12 @@ crate-type = ["rlib", "staticlib"]
 default = ["std"]
 std = []
 c-api = []
+gpu = ["std", "dep:bytemuck", "dep:pollster", "dep:wgpu"]
 
 [dependencies]
+bytemuck = { version = "1", optional = true }
+pollster = { version = "0.4", optional = true }
+wgpu = { version = "27.0.1", default-features = false, features = ["std", "vulkan", "metal", "wgsl"], optional = true }
 
 [profile.release]
 opt-level = 3

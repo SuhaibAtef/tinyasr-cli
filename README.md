@@ -1,6 +1,6 @@
 # TinyASR CLI
 
-An independent Rust command-line program for the [TinyASR engine](https://github.com/dkaraush/tinyasr). It transcribes local audio or video on the CPU and emits timestamped JSON or plain text. It needs FFmpeg to read the media. It uses local models during transcription.
+An independent Rust command-line program for the [TinyASR engine](https://github.com/dkaraush/tinyasr). It transcribes local audio or video and emits timestamped JSON or plain text. It uses FFmpeg to read media and local model files during transcription.
 
 ## Install and run
 
@@ -17,6 +17,19 @@ The download helper verifies the official model files with SHA-256. Models go in
 
 Pass multiple filenames to load the model once. Each recording is decoded into memory independently.
 
+## GPU acceleration
+
+The standard build uses the CPU. Build with GPU support to offload larger recognition matrix operations:
+
+```sh
+cargo install --path . --locked --features gpu
+tinyasr-cli transcribe lecture.wav --model ar --language ar --device gpu
+```
+
+The GPU build uses Metal on macOS and Vulkan on Linux and Windows. Install a compatible graphics driver for your GPU. `--device auto` is the default and uses the CPU if GPU initialization fails. `--device cpu` forces the CPU, `--device gpu` requires a hardware adapter, and `--device gpu:N` selects the zero-based index, with discrete GPUs listed first. `TINYASR_DEVICE` also sets the device. Adapter selection goes to stderr and JSON stays on stdout.
+
+FFmpeg decoding, voice activity detection, beam search, and small matrix operations run on the CPU. GPU multiplication uses floating-point activations. Words and timings can differ slightly from the CPU's quantized inference. Speed depends on the adapter, recording, and upload and readback costs.
+
 ## JSON interface
 
 With `--format json`, stdout contains one JSON object per successful input, one per line. Times are seconds relative to the file’s start. In schema version 1, the fields are `schema_version`, `input`, `language`, `duration`, and `segments`. Each segment has `start`, `end`, `text`, and `words`. Each word has `start`, `end`, and `text`.
@@ -29,4 +42,4 @@ A record can have an empty segment list. For batch jobs, failed input files prod
 
 ## License and source
 
-This CLI and the vendored TinyASR engine are GPL-3.0-or-later. [LICENSE](LICENSE) contains the GPL text. The engine is the unmodified source from the [pinned upstream revision](vendor/tinyasr/UPSTREAM). The recognition models are downloaded from the same revision under GPL-3.0-or-later. Silero VAD is [MIT-licensed](https://github.com/snakers4/silero-vad/blob/master/LICENSE). Model weights and FFmpeg are obtained separately. When redistributing a binary, make the corresponding source and required notices available under the applicable license terms.
+This CLI and the vendored TinyASR engine are GPL-3.0-or-later. [LICENSE](LICENSE) contains the GPL text. The engine comes from the [pinned upstream revision](vendor/tinyasr/UPSTREAM) with a local GPU patch dated 2026-12-10. The recognition models are downloaded from the same revision under GPL-3.0-or-later. Silero VAD is [MIT-licensed](https://github.com/snakers4/silero-vad/blob/master/LICENSE). Model weights and FFmpeg are obtained separately. When redistributing a binary, make the corresponding source and required notices available under the applicable license terms.

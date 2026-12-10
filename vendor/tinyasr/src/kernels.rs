@@ -4,6 +4,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+// Modified by TinyASR CLI on 2026-12-10 to dispatch large linear layers to the GPU.
 #[cfg(not(feature = "std"))]
 use crate::compat::F32Ext;
 
@@ -2420,9 +2421,15 @@ pub enum Weight {
 pub struct Linear {
     pub w: Weight,
     pub b: Option<Vec<f32>>,
+    #[cfg(feature = "gpu")]
+    gpu_weights: std::sync::OnceLock<wgpu::Buffer>,
 }
 
 impl Linear {
+    pub fn new(w: Weight, b: Option<Vec<f32>>) -> Self {
+        Self { w, b, #[cfg(feature = "gpu")] gpu_weights: std::sync::OnceLock::new() }
+    }
+
     pub fn n(&self) -> usize {
         match &self.w {
             Weight::F32(p) => p.n,
@@ -2433,6 +2440,28 @@ impl Linear {
 
     /// x: m rows of k.
     pub fn apply(&self, x: &[f32], m: usize) -> Vec<f32> {
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = crate::gpu::get() {
+            let weights: &dyn Panels = match &self.w {
+                Weight::F32(p) => p,
+                Weight::Int(q) => q,
+                Weight::I8(q) => q.wide.as_ref().map_or(q as &dyn Panels, |w| w),
+            };
+            let (n, k) = (weights.n(), weights.k());
+            if gpu.supports(m, n, k) {
+                let buffer = self.gpu_weights.get_or_init(|| {
+                    let mut packed = Vec::with_capacity(n.div_ceil(NR) * k * NR);
+                    let mut scratch = vec![0.0; k * NR];
+                    for panel in 0..n.div_ceil(NR) {
+                        packed.extend_from_slice(weights.panel(panel, &mut scratch));
+                    }
+                    gpu.upload(&packed)
+                });
+                if let Some(out) = gpu.multiply(&x[..m * k], m, n, k, buffer, self.b.as_deref()) {
+                    return out;
+                }
+            }
+        }
         match &self.w {
             Weight::F32(p) => gemm(x, m, p, self.b.as_deref()),
             Weight::Int(q) => q.gemm(x, m, self.b.as_deref()),

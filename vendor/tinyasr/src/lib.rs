@@ -27,6 +27,7 @@
 //! }
 //! ```
 
+// Modified by TinyASR CLI on 2026-12-10 to expose the optional GPU backend.
 #![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
 #![deny(unsafe_code)]
 
@@ -35,6 +36,8 @@ extern crate alloc;
 
 mod compat;
 mod fbank;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 mod kernels;
 mod model;
 #[cfg(feature = "c-api")]

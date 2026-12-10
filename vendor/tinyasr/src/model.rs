@@ -7,6 +7,7 @@
 //!   carrying the attention keys/values, the nonlinear-attention input and the convolution tails between chunks,
 //!   as icefall's `streaming_forward` and the sherpa-onnx export do.
 
+// Modified by TinyASR CLI on 2026-12-10 to initialize linear layers with optional GPU storage.
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -293,7 +294,7 @@ impl<'a> Tensors<'a> {
                 Weight::F32(Packed::from_rows(&pv, cout, kk))
             }
         };
-        Ok(Linear { w, b })
+        Ok(Linear::new(w, b))
     }
 
     /// As `linear`, for tensors not named X.weight / X.bias (the LSTM's weight_ih_l0 ...).
@@ -315,7 +316,7 @@ impl<'a> Tensors<'a> {
             }
             data => Weight::F32(Packed::from_rows(&data.f32(&d), rows, kk)),
         };
-        Ok(Linear { w, b })
+        Ok(Linear::new(w, b))
     }
 }
 
@@ -1420,7 +1421,7 @@ impl Model {
             dw_b: w.vec("encoder_embed.convnext.depthwise_conv.bias", C3)?,
             pw2: w.linear("encoder_embed.convnext.pointwise_conv2", true, Some(C3), pw1.n())?,
             pw1,
-            out: Linear { w: out_w, b: Some(w.vec("encoder_embed.out.bias", d0)?) },
+            out: Linear::new(out_w, Some(w.vec("encoder_embed.out.bias", d0)?)),
             norm: BiasNorm::load(&mut w, "encoder_embed.out_norm", d0)?,
         };
         // the languages: the file's own codes and rules (TZF3), or those of the version 2 codes
@@ -1501,7 +1502,7 @@ impl Model {
                     }
                 };
                 let b = ids.iter().map(|&i| jb[i as usize]).collect();
-                (Linear { w: lw, b: Some(b) }, ids)
+                (Linear::new(lw, Some(b)), ids)
             })
             .collect::<Vec<_>>();
         if out.iter().any(|(_, ids)| ids.first() != Some(&0)) {

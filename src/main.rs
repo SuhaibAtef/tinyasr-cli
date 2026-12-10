@@ -35,9 +35,56 @@ enum Action {
         ffmpeg: PathBuf,
         #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(1..=64))]
         threads: u8,
+        /// Where inference runs: auto, cpu, gpu, or gpu:N (zero-based).
+        #[arg(long, env = "TINYASR_DEVICE", default_value = "auto")]
+        device: Device,
         #[arg(long, value_enum, default_value = "json")]
         format: Format,
     },
+}
+
+#[derive(Clone, Copy)]
+enum Device {
+    Auto,
+    Cpu,
+    Gpu(usize),
+}
+
+impl std::str::FromStr for Device {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value {
+            "auto" => Ok(Self::Auto),
+            "cpu" => Ok(Self::Cpu),
+            "gpu" => Ok(Self::Gpu(0)),
+            _ => value
+                .strip_prefix("gpu:")
+                .and_then(|index| index.parse().ok())
+                .map(Self::Gpu)
+                .ok_or("expected auto, cpu, gpu, or gpu:N"),
+        }
+    }
+}
+
+fn select_device(device: Device) -> Result<()> {
+    let index = match device {
+        Device::Auto if !cfg!(feature = "gpu") => return Ok(()),
+        Device::Auto => 0,
+        Device::Cpu => return Ok(()),
+        Device::Gpu(index) => index,
+    };
+    #[cfg(feature = "gpu")]
+    let result = tinyasr::gpu::enable(index);
+    #[cfg(not(feature = "gpu"))]
+    let result = Err::<String, _>(format!("GPU {index} requires a build with --features gpu"));
+
+    match result {
+        Ok(name) => eprintln!("TinyASR GPU: {name}"),
+        Err(error) if matches!(device, Device::Auto) => eprintln!("TinyASR CPU: {error}"),
+        Err(error) => bail!("{error}"),
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -89,12 +136,14 @@ fn run(cli: Cli) -> Result<bool> {
         model_dir,
         ffmpeg,
         threads,
+        device,
         format,
     } = cli.command;
     ensure!(
         valid_id(&model),
         "expected a model ID such as ar or en-ru-uk"
     );
+    select_device(device)?;
     let asr = read_model(&model_dir.join(format!("{model}.tzf.gz")))?;
     let vad = read_model(&model_dir.join("silero_vad.onnx.gz"))?;
     let mut models = Models::load(Files {
@@ -116,7 +165,12 @@ fn run(cli: Cli) -> Result<bool> {
     let mut out = BufWriter::new(io::stdout().lock());
     let mut failed = false;
     for input in &inputs {
-        match transcribe(&models, input, &ffmpeg, language.as_deref()) {
+        let result = transcribe(&models, input, &ffmpeg, language.as_deref());
+        #[cfg(feature = "gpu")]
+        tinyasr::gpu::check()
+            .map_err(anyhow::Error::msg)
+            .context("TinyASR GPU inference failed")?;
+        match result {
             Ok(result) => match format {
                 Format::Json => {
                     serde_json::to_writer(&mut out, &result)?;
